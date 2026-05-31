@@ -1,0 +1,403 @@
+================================================================================
+  HOW TO CREATE THE "READIT" CHROME EXTENSION
+  A step-by-step prompt guide for AI code generation
+================================================================================
+
+PROJECT OVERVIEW
+----------------
+ReadIt is a Manifest V3 Chrome extension that reads web-page text aloud using
+the browser's built-in Web Speech API (SpeechSynthesisUtterance). It extracts
+the main article body, skips boilerplate (nav, footer, ads, cookie banners),
+highlights each paragraph as it is read, and supports Hebrew/English/mixed
+language detection with automatic voice selection.
+
+No external libraries. No build step. Pure HTML + CSS + JS.
+
+
+FILE STRUCTURE
+--------------
+readit/
+  manifest.json       Chrome extension manifest (MV3)
+  popup.html          Extension popup UI
+  popup.js            Popup logic (settings, transport controls, stats display)
+  content.js          Content script (text extraction, speech engine, highlight)
+  icons/
+    icon16.png
+    icon48.png
+    icon128.png
+
+
+================================================================================
+PROMPT 1 — manifest.json
+================================================================================
+
+Create a Chrome Extension Manifest V3 file (manifest.json) with:
+- name: "ReadIt", version: "1.0.0"
+- description: reads main page content aloud using browser speech synthesis
+- permissions: ["activeTab", "scripting", "storage"]
+- A browser_action popup pointing to popup.html
+- Icons at 16, 48, 128px (files: icons/icon16.png etc.)
+- A content_script that injects content.js into <all_urls>
+
+
+================================================================================
+PROMPT 2 — content.js  (the core logic)
+================================================================================
+
+Write a Chrome Extension content script (content.js) that does the following.
+Do NOT use any external libraries. Use only Web APIs.
+
+--- 2A. LANGUAGE DETECTION ---
+
+Write a function detectLang(text) that:
+- Counts Hebrew characters using Unicode code-point ranges (do NOT embed
+  multi-byte literals in the source — use charCodeAt comparisons instead):
+    Hebrew block:            U+0590 – U+05FF
+    Hebrew Presentation Forms: U+FB1D – U+FB4E
+- Counts Latin characters: A–Z (0x41–0x5A) and a–z (0x61–0x7A)
+- Returns 'he'    if Hebrew fraction > 60 % of (he+en) total
+- Returns 'mixed' if Hebrew fraction > 15 %
+- Returns 'en'    otherwise (including when no alpha chars found)
+
+--- 2B. DOM SKIP RULES ---
+
+Define constants:
+- SKIP_TAGS  — a Set of tag names to ignore entirely:
+    SCRIPT, STYLE, NOSCRIPT, IFRAME, OBJECT, EMBED, CANVAS, SVG,
+    HEADER, FOOTER, NAV, ASIDE, FIGURE, FIGCAPTION
+- SKIP_ROLES — a Set of ARIA roles: navigation, banner, contentinfo,
+    complementary, search
+- SKIP_CLASS — a regex matching boilerplate class name fragments:
+    nav, navbar, menu, sidebar, footer, header, cookie, gdpr, terms, privacy,
+    advert, widget, breadcrumb, social, share, comment, related, recommend,
+    subscribe, newsletter, modal, overlay, popup, alert, notification,
+    skip-link, sr-only, visually-hidden
+- SKIP_ID    — similar regex for element IDs
+
+Write shouldSkip(el) returning true when any of the above match the element.
+
+--- 2C. TEXT EXTRACTION ---
+
+Write textOf(node):
+- Recursively walks DOM nodes
+- Collects TEXT_NODE content (trimmed, whitespace-collapsed)
+- Skips nodes matching SKIP_TAGS
+- Skips <A> elements whose text is < 80 chars and contain no block children
+  (these are inline navigation links)
+- Returns a single space-joined, whitespace-normalised string
+
+Write extractParagraphs(root) → [{el, text}]:
+- Walk the DOM rooted at `root`
+- Treat these tags as paragraph units (do not descend into them after matching):
+    P, LI, DD, DT, BLOCKQUOTE, TD, TH, H1–H6
+- Only include a paragraph if textOf(el).length > 15
+- Use a WeakSet to avoid processing the same element twice
+- Fallback (when no block paragraphs found): split textOf(root) on \n{2,} and
+  collect chunks > 15 chars; if still empty, return the entire text as one entry
+
+Write findContentRoot() → Element:
+- Try these CSS selectors in order, returning the first whose innerText > 150 chars:
+    main, [role="main"], article,
+    .post-content, .article-body, .entry-content, .content-body,
+    #content, #main-content, .main-content,
+    .post, .article, .story, .entry
+- Fallback: iterate all div/section/article elements, score each as:
+    score = (total_chars - link_chars)^2 / total_chars
+  (link_chars = sum of innerText lengths of all <a> descendants)
+  Return the highest-scoring element, defaulting to document.body
+
+--- 2D. HIGHLIGHT ---
+
+- Inject a <style id="__readit_style__"> once into document.head with a CSS
+  class .__readit_active__ that applies:
+    background: rgba(233,69,96,0.18)
+    outline: 2px solid rgba(233,69,96,0.55)
+    border-radius: 3px
+    scroll-margin: 100px
+  Use string concatenation (no template literals with backtick) to build the
+  CSS string so it stays free of encoding issues.
+
+- highlight(el): remove the class from the previously highlighted element,
+  add it to `el`, and call el.scrollIntoView({ behavior:'smooth', block:'center' })
+
+- clearHighlight(): remove the class from whatever is currently highlighted
+
+--- 2E. SPEECH ENGINE ---
+
+Module-level state:
+  paragraphs = []   // [{el, text}] — the current reading list
+  cursor     = 0    // current paragraph index
+  isSpeaking = false
+  activeOpts = {}   // {rate, pitch, voice} — stored so prev/next can reuse them
+
+Write chunkText(text, maxLen=220):
+- Split text on sentence boundaries (/[^.!?]+[.!?]*/g)
+- Accumulate sentences into chunks, never exceeding maxLen chars
+- Always return at least one chunk (fall back to [text] if regex matches nothing)
+
+Write startFrom(index, opts):
+- Call stopSpeaking() to cancel any in-progress speech
+- Save opts to activeOpts, set isSpeaking = true
+- Clamp index to [0, paragraphs.length-1], set cursor
+- Call speakCurrent()
+
+Write speakCurrent():
+- If !isSpeaking or cursor >= paragraphs.length: clearHighlight(), set
+  isSpeaking=false, send chrome.runtime.sendMessage({action:'done'})
+- Otherwise:
+  - Call highlight(el) on the current paragraph's element
+  - Send chrome.runtime.sendMessage({action:'progress', index:cursor, total})
+  - Look up the chosen voice: speechSynthesis.getVoices().find(v=>v.name===activeOpts.voice)
+  - Call chunkText(text, 220) to get chunks
+  - Save cursor as `generation` (stale-generation guard)
+  - Inner function speakChunk():
+      If !isSpeaking or cursor !== generation: return (abort silently)
+      If all chunks consumed: cursor++, call speakCurrent()
+      Otherwise: create SpeechSynthesisUtterance for next chunk,
+        set rate/pitch/voice, attach onend=speakChunk,
+        onerror: skip to next chunk unless error==='interrupted',
+        call speechSynthesis.speak(utt)
+
+Write stopSpeaking():
+  isSpeaking=false, speechSynthesis.cancel(), clearHighlight()
+
+--- 2F. MESSAGE LISTENER ---
+
+chrome.runtime.onMessage.addListener handles these actions:
+
+'stats':
+  - Read window.getSelection().toString().trim()
+  - If selection exists:
+      lang    = detectLang(selection)
+      preview = first 300 chars + ellipsis if longer
+      respond: { total:1, chars:selection.length, selectionMode:true, preview, lang }
+  - Else:
+      root    = findContentRoot()
+      paras   = extractParagraphs(root)
+      chars   = sum of paragraph text lengths
+      sample  = first 8 paragraphs joined
+      lang    = detectLang(sample)
+      preview = first 4 paragraph texts joined with \n\n, truncated to 400 chars
+      respond: { total:paras.length, chars, selectionMode:false, preview, lang }
+
+'read':
+  - injectStyle()
+  - If selection: paragraphs = [{el:null, text:selection}]
+  - Else: paragraphs = extractParagraphs(findContentRoot())
+  - If empty: respond {status:'no_text'}
+  - If speechSynthesis.getVoices() is empty, wait for onvoiceschanged
+  - Call startFrom(0, msg.opts)
+  - Respond {status:'started'}
+
+'stop':
+  - stopSpeaking(), reset paragraphs=[]
+  - Respond {status:'stopped'}
+
+'prev':
+  - If not speaking: go to cursor-1; if speaking: go to cursor-2
+    (the -2 compensates for the auto-increment that will happen at end of chunk)
+  - Clamp to 0, call startFrom with activeOpts
+  - Respond {status:'ok'}
+
+'next':
+  - startFrom(min(cursor+1, length-1), activeOpts)
+  - Respond {status:'ok'}
+
+
+================================================================================
+PROMPT 3 — popup.html
+================================================================================
+
+Create popup.html for a Chrome extension popup (no framework, plain HTML/CSS).
+Width: 310px. Dark theme: background #1a1a2e, accent color #e94560.
+
+Sections top to bottom:
+
+1. HEADER bar (gradient #16213e → #0f3460):
+   - Title "ReadIt" in accent color
+   - Subtitle "Text-to-speech" in muted color
+   - Right-aligned mode badge (id="mode-badge") with class "page" or "selected"
+     Styles: pill shape, small font, colored border
+
+2. STATS GRID (2-column, inside a dark card):
+   - "Paragraphs"  → id="stat-total"
+   - "Characters"  → id="stat-chars"
+   - "Current §"   → id="stat-current"  (accent color)
+   - "Est. time"   → id="stat-time"
+   - Full-width progress bar: wrapper div + id="progress-bar" (accent fill,
+     transitions width)
+
+3. PREVIEW SECTION:
+   - Label row: "Preview" label on left, language badge (id="lang-badge") on right
+     (hidden by default; JS sets color/text/visibility)
+   - Read-only <textarea id="preview"> — 68px tall, dark background, no resize
+
+4. TRANSPORT ROW (flex, 4 buttons):
+   - id="btn-prev"  "‹ Prev"   — narrower, disabled by default
+   - id="btn-read"  "▶ Read"   — primary accent, full flex
+   - id="btn-stop"  "❚❚ Stop"  — outlined style, narrower, disabled by default
+   - id="btn-next"  "Next ›"   — narrower, disabled by default
+
+5. SETTINGS (stacked rows):
+   - Speed:  range input id="rate"  (0.5–2.5, step 0.1), value label id="rate-val"
+   - Pitch:  range input id="pitch" (0.5–2.0, step 0.1), value label id="pitch-val"
+   - Voice:  <select id="voice"> populated by JS
+
+6. STATUS LINE: id="status", classes: "" | "active" | "error"
+
+Include <script src="popup.js"></script> at the bottom.
+
+
+================================================================================
+PROMPT 4 — popup.js
+================================================================================
+
+Write popup.js for the Chrome extension popup. No frameworks, no imports.
+
+STATE & REFERENCES
+- Get references to all DOM elements by id (see popup.html above)
+- voiceList = []   // [{name, lang}] fetched from content script
+
+SETTINGS PERSISTENCE
+- On load, chrome.storage.local.get(['rate','pitch','voice'], restore values
+- On each input/change event, save to chrome.storage.local
+- On rate change, update rate-val label (format: "1.0x")
+- On pitch change, update pitch-val label
+
+VOICE LOADER — loadVoices(preferred)
+- Use chrome.scripting.executeScript on the active tab to run:
+    speechSynthesis.getVoices().map(v => ({name:v.name, lang:v.lang}))
+- Populate voiceList and the <select> from the result
+- If `preferred` matches a voice name, select it
+
+AUTO VOICE — autoSelectVoice(lang)
+- Only acts if chrome.storage.local has no saved 'voice' preference
+- Maps lang 'he' → prefix 'he', else prefix 'en'
+- Selects the first voice in voiceList whose lang starts with that prefix
+
+FETCH STATS — fetchStats()
+- Send {action:'stats'} to the active tab's content script
+- On response:
+  - If error/null: show error status, set preview placeholder to error message
+  - Set mode badge: text="Selection", class="selected" if selectionMode, else "Page"/"page"
+  - Update stat-total (show "1 sel" for selection mode), stat-chars (format with fmtNum)
+  - Reset stat-current to "—", call updateEstTime()
+  - Set preview textarea value; set direction:'rtl' if lang is 'he' or 'mixed'
+  - Show and style lang-badge:
+      en    → text "🇬🇧 English", blue  (#64b5f6 / border #1565c0)
+      he    → text "🇮🇱 Hebrew",  green (#81c784 / border #2e7d32)
+      mixed → text "🌐 Mixed",    orange(#ffb74d / border #e65100)
+  - Call autoSelectVoice(lang)
+- Call fetchStats() on popup load
+
+UPDATE EST TIME — updateEstTime()
+- Formula: words = chars/4.5, mins = words/(130*rate)
+- Display "<1 min" or "N min"
+
+FORMAT NUMBER — fmtNum(n)
+- n >= 1000 → "1.2k", else plain string
+
+TRANSPORT BUTTONS
+- btn-read click → sendMessage {action:'read', opts:{rate,pitch,voice}}
+    On response 'started': setPlaying(true), status "Reading…" active
+    On response 'no_text': status error
+- btn-stop click → sendMessage {action:'stop'}
+    On response: setPlaying(false), status "Stopped."
+- btn-prev click → sendMessage {action:'prev'} (no response handling needed)
+- btn-next click → sendMessage {action:'next'}
+
+SET PLAYING — setPlaying(on)
+- btn-read.disabled = on
+- btn-stop.disabled = !on
+- btn-prev.disabled = !on
+- btn-next.disabled = !on
+
+INCOMING MESSAGES (chrome.runtime.onMessage)
+- action 'progress': update stat-current to "index+1 / total",
+    set progress-bar width = (index/(total-1))*100 + '%'
+- action 'done': setPlaying(false), stat-current = "✓",
+    progress-bar = 100%, status "Done."
+
+HELPERS
+- setStatus(text, cls): set statusEl.textContent + className
+- getOpts(): return {rate, pitch, voice} from current UI values
+- withTab(cb): chrome.tabs.query({active:true,currentWindow:true}, ([tab])=>cb(tab))
+
+
+================================================================================
+PROMPT 5 — icons
+================================================================================
+
+Generate three PNG icons (16×16, 48×48, 128×128) for the ReadIt extension.
+
+Design: dark rounded square (#1a1a2e background, 24px border-radius on 128px),
+with a red-pink play triangle (#e94560) centered.
+
+If generating via SVG → PNG conversion:
+  SVG content:
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      <rect width="128" height="128" rx="24" fill="#1a1a2e"/>
+      <text x="64" y="90" text-anchor="middle"
+            font-size="72" font-family="sans-serif" fill="#e94560">&#9654;</text>
+    </svg>
+
+  Convert with rsvg-convert:
+    rsvg-convert -w 16  -h 16  icon.svg -o icon16.png
+    rsvg-convert -w 48  -h 48  icon.svg -o icon48.png
+    rsvg-convert -w 128 -h 128 icon.svg -o icon128.png
+
+  Or with Python cairosvg:
+    import cairosvg
+    for s in [16, 48, 128]:
+        cairosvg.svg2png(url="icon.svg", write_to=f"icon{s}.png",
+                         output_width=s, output_height=s)
+
+
+================================================================================
+LOADING THE EXTENSION IN CHROME
+================================================================================
+
+1. Open chrome://extensions
+2. Enable "Developer mode" (top-right toggle)
+3. Click "Load unpacked"
+4. Select the readit/ project folder
+5. The ReadIt icon appears in the toolbar
+
+To reload after code changes:
+- Click the refresh (↻) icon on the ReadIt card in chrome://extensions
+- Or press Ctrl+R / Cmd+R while the extensions page is focused
+
+
+================================================================================
+KEY DESIGN DECISIONS (context for AI generators)
+================================================================================
+
+1. NO multi-byte Unicode literals in JS source.
+   Hebrew detection uses charCodeAt() comparisons with hex constants.
+   Rationale: text editors and code generators sometimes mangle multi-byte
+   characters embedded inside regex character classes.
+
+2. CSS injected as string concatenation, not template literals.
+   Rationale: same encoding safety concern for content injected into pages.
+
+3. Paragraphs chunked into ≤220-char utterances.
+   Chrome's SpeechSynthesisUtterance has an undocumented ~32k-char limit, and
+   chunking at sentence boundaries makes Stop feel instantaneous.
+
+4. Generation counter (cursor snapshot) guards stale callbacks.
+   When prev/next is pressed mid-paragraph, the old speakChunk closure detects
+   that cursor !== generation and exits silently instead of advancing further.
+
+5. activeOpts stored at module level so prev/next skip preserves rate/pitch/voice
+   without passing opts through message round-trips.
+
+6. Voice auto-selection only fires when no saved preference exists.
+   Respects the user's manual choice stored in chrome.storage.local.
+
+7. Content extraction prefers semantic HTML5 landmarks (main, article) then
+   falls back to a text-density heuristic. Link characters are subtracted from
+   the density score to avoid selecting nav-heavy sidebars.
+
+================================================================================
+END OF DOCUMENT
+================================================================================

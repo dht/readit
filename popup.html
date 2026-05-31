@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>ReadIt</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      width: 310px;
+      background: #1a1a2e;
+      color: #e0e0e0;
+    }
+
+    .header {
+      background: linear-gradient(135deg, #16213e, #0f3460);
+      padding: 13px 18px 10px;
+      border-bottom: 1px solid #0f3460;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .header h1 { font-size: 20px; font-weight: 700; color: #e94560; letter-spacing: 1px; }
+    .header p  { font-size: 11px; color: #8892b0; }
+
+    /* ── Mode badge ── */
+    #mode-badge {
+      margin-left: auto;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      border: 1px solid;
+    }
+    #mode-badge.page     { color: #8892b0; border-color: #0f3460; background: transparent; }
+    #mode-badge.selected { color: #e94560; border-color: #e94560; background: rgba(233,69,96,0.12); }
+
+    .body { padding: 13px 18px; }
+
+    /* ── Stats panel ── */
+    .stats {
+      background: #16213e;
+      border: 1px solid #0f3460;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 11px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 10px;
+    }
+    .stat { display: flex; flex-direction: column; }
+    .stat-label { font-size: 10px; color: #8892b0; text-transform: uppercase; letter-spacing: 0.5px; }
+    .stat-value { font-size: 16px; font-weight: 700; color: #ccd6f6; margin-top: 1px; }
+    .stat-value.accent { color: #e94560; }
+
+    .progress-wrap {
+      grid-column: 1 / -1;
+      height: 4px;
+      background: #0f3460;
+      border-radius: 2px;
+      overflow: hidden;
+      margin-top: 2px;
+    }
+    #progress-bar {
+      height: 100%;
+      width: 0%;
+      background: #e94560;
+      border-radius: 2px;
+      transition: width 0.3s ease;
+    }
+
+    /* ── Preview ── */
+    .preview-wrap {
+      margin-bottom: 11px;
+    }
+    .preview-label {
+      font-size: 10px;
+      color: #8892b0;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 4px;
+    }
+    #preview {
+      width: 100%;
+      height: 68px;
+      background: #16213e;
+      border: 1px solid #0f3460;
+      border-radius: 6px;
+      color: #ccd6f6;
+      font-size: 11px;
+      line-height: 1.5;
+      padding: 7px 9px;
+      resize: none;
+      outline: none;
+      font-family: inherit;
+      cursor: default;
+    }
+
+    /* ── Transport ── */
+    .transport {
+      display: flex;
+      gap: 7px;
+      margin-bottom: 11px;
+    }
+
+    button {
+      flex: 1;
+      padding: 9px 0;
+      border: none;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s, transform 0.1s;
+    }
+    button:active  { transform: scale(0.96); }
+    button:disabled { opacity: 0.3; cursor: not-allowed; transform: none; }
+
+    #btn-prev, #btn-next {
+      background: #0f3460;
+      color: #ccd6f6;
+      border: 1px solid #1a3a6e;
+      flex: 0.65;
+    }
+    #btn-prev:not(:disabled):hover,
+    #btn-next:not(:disabled):hover { background: #1a3a6e; }
+
+    #btn-read { background: #e94560; color: #fff; }
+    #btn-read:not(:disabled):hover { opacity: 0.85; }
+
+    #btn-stop {
+      background: #0f3460;
+      color: #e0e0e0;
+      border: 1px solid #e94560;
+      flex: 0.65;
+    }
+    #btn-stop:not(:disabled):hover { background: #1a2a4a; }
+
+    /* ── Settings ── */
+    .settings { display: flex; flex-direction: column; gap: 8px; }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .setting-row label { font-size: 11px; color: #8892b0; width: 36px; flex-shrink: 0; }
+    .setting-row input[type="range"] { flex: 1; accent-color: #e94560; }
+    .setting-row span { font-size: 11px; color: #ccd6f6; min-width: 32px; text-align: right; }
+
+    select {
+      flex: 1;
+      background: #16213e;
+      color: #ccd6f6;
+      border: 1px solid #0f3460;
+      border-radius: 6px;
+      padding: 4px 6px;
+      font-size: 11px;
+    }
+
+    .status {
+      margin-top: 10px;
+      font-size: 11px;
+      color: #8892b0;
+      min-height: 14px;
+      text-align: center;
+    }
+    .status.active { color: #e94560; }
+    .status.error  { color: #ff6b6b; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>ReadIt</h1>
+    <p>Text-to-speech</p>
+    <span id="mode-badge" class="page">Page</span>
+  </div>
+
+  <div class="body">
+
+    <!-- Stats -->
+    <div class="stats">
+      <div class="stat">
+        <span class="stat-label">Paragraphs</span>
+        <span class="stat-value" id="stat-total">—</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Characters</span>
+        <span class="stat-value" id="stat-chars">—</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Current §</span>
+        <span class="stat-value accent" id="stat-current">—</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Est. time</span>
+        <span class="stat-value" id="stat-time">—</span>
+      </div>
+      <div class="progress-wrap">
+        <div id="progress-bar"></div>
+      </div>
+    </div>
+
+    <!-- Preview -->
+    <div class="preview-wrap">
+      <div class="preview-label-row" style="display:flex;align-items:center;margin-bottom:4px;">
+        <span style="font-size:10px;color:#8892b0;text-transform:uppercase;letter-spacing:.5px;">Preview</span>
+        <span id="lang-badge" style="margin-left:auto;font-size:10px;font-weight:700;letter-spacing:.5px;padding:1px 7px;border-radius:10px;border:1px solid #0f3460;color:#8892b0;display:none;"></span>
+      </div>
+      <textarea id="preview" readonly placeholder="Loading content…"></textarea>
+    </div>
+
+    <!-- Transport -->
+    <div class="transport">
+      <button id="btn-prev" disabled title="Previous paragraph">&#8249; Prev</button>
+      <button id="btn-read">&#9654; Read</button>
+      <button id="btn-stop" disabled>&#9646;&#9646; Stop</button>
+      <button id="btn-next" disabled title="Next paragraph">Next &#8250;</button>
+    </div>
+
+    <!-- Settings -->
+    <div class="settings">
+      <div class="setting-row">
+        <label>Speed</label>
+        <input type="range" id="rate" min="0.5" max="2.5" step="0.1" value="1" />
+        <span id="rate-val">1.0x</span>
+      </div>
+      <div class="setting-row">
+        <label>Pitch</label>
+        <input type="range" id="pitch" min="0.5" max="2" step="0.1" value="1" />
+        <span id="pitch-val">1.0</span>
+      </div>
+      <div class="setting-row">
+        <label>Voice</label>
+        <select id="voice"></select>
+      </div>
+    </div>
+
+    <div class="status" id="status">Open a page to begin</div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
