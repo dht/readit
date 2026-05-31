@@ -36,6 +36,9 @@ your browser's built-in speech engine. No accounts, no cloud, no tracking.
 3. Enable **Developer mode** (toggle in the top-right corner)
 4. Click **Load unpacked** and select the project folder
 5. The ReadIt icon appears in your Chrome toolbar
+6. Try it out on
+   [this New Scientist article](https://www.newscientist.com/article/2526507-does-gravity-create-reality-a-shocking-path-to-a-theory-of-everything/):
+   select a paragraph, then press **Alt/Cmd + Shift + R**
 
 ### Requirements
 

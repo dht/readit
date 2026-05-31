@@ -2,8 +2,12 @@
   "manifest_version": 3,
   "name": "ReadIt",
   "version": "1.0.0",
-  "description": "Reads the main content of any page aloud using your browser's speech engine.",
-  "permissions": ["activeTab", "scripting", "storage"],
+  "description": "Reads the main content of any page aloud using browser speech or ElevenLabs.",
+  "permissions": ["activeTab", "scripting", "storage", "offscreen"],
+  "host_permissions": ["https://api.elevenlabs.io/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
     "default_popup": "popup.html",
     "default_icon": {

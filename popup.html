@@ -8,7 +8,7 @@
 
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      width: 310px;
+      width: 340px;
       background: #1a1a2e;
       color: #e0e0e0;
     }
@@ -48,7 +48,7 @@
       padding: 10px 12px;
       margin-bottom: 11px;
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: 1fr 1fr 1fr;
       gap: 6px 10px;
     }
     .stat { display: flex; flex-direction: column; }
@@ -142,6 +142,25 @@
     /* ── Settings ── */
     .settings { display: flex; flex-direction: column; gap: 8px; }
 
+    .engine-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .engine-switch button {
+      padding: 8px 6px;
+      background: #0f3460;
+      color: #ccd6f6;
+      border: 1px solid #1a3a6e;
+      border-radius: 8px;
+      font-size: 11px;
+    }
+    .engine-switch button.active {
+      background: #e94560;
+      color: #fff;
+      border-color: #e94560;
+    }
+
     .setting-row {
       display: flex;
       align-items: center;
@@ -150,6 +169,27 @@
     .setting-row label { font-size: 11px; color: #8892b0; width: 36px; flex-shrink: 0; }
     .setting-row input[type="range"] { flex: 1; accent-color: #e94560; }
     .setting-row span { font-size: 11px; color: #ccd6f6; min-width: 32px; text-align: right; }
+    .setting-row label { width: 52px; }
+    .setting-row input[type="password"] {
+      flex: 1;
+      min-width: 0;
+      background: #16213e;
+      color: #ccd6f6;
+      border: 1px solid #0f3460;
+      border-radius: 6px;
+      padding: 5px 7px;
+      font-size: 11px;
+    }
+    .setting-row button {
+      flex: 0 0 auto;
+      padding: 6px 9px;
+      border-radius: 6px;
+      font-size: 11px;
+      background: #0f3460;
+      color: #ccd6f6;
+      border: 1px solid #1a3a6e;
+    }
+    .hidden { display: none; }
 
     select {
       flex: 1;
@@ -199,6 +239,10 @@
         <span class="stat-label">Est. time</span>
         <span class="stat-value" id="stat-time">—</span>
       </div>
+      <div class="stat">
+        <span class="stat-label">EL $/min</span>
+        <span class="stat-value" id="stat-price">—</span>
+      </div>
       <div class="progress-wrap">
         <div id="progress-bar"></div>
       </div>
@@ -223,15 +267,38 @@
 
     <!-- Settings -->
     <div class="settings">
+      <input type="hidden" id="engine" value="browser" />
+      <div class="engine-switch" aria-label="Reading engine">
+        <button type="button" data-engine="browser">Speech synthesis</button>
+        <button type="button" data-engine="elevenlabs">ElevenLabs</button>
+      </div>
       <div class="setting-row">
         <label>Speed</label>
         <input type="range" id="rate" min="0.5" max="2.5" step="0.1" value="1" />
         <span id="rate-val">1.0x</span>
       </div>
-      <div class="setting-row">
+      <div class="setting-row" id="pitch-row">
         <label>Pitch</label>
         <input type="range" id="pitch" min="0.5" max="2" step="0.1" value="1" />
         <span id="pitch-val">1.0</span>
+      </div>
+      <div class="setting-row hidden" id="api-key-row">
+        <label>API key</label>
+        <input type="password" id="eleven-api-key" placeholder="ElevenLabs API key" />
+        <button id="btn-save-api">Save</button>
+      </div>
+      <div class="setting-row hidden" id="language-row">
+        <label>Lang</label>
+        <select id="eleven-language">
+          <option value="en">English</option>
+          <option value="he">Hebrew</option>
+          <option value="es">Spanish</option>
+          <option value="fr">French</option>
+          <option value="de">German</option>
+          <option value="it">Italian</option>
+          <option value="pt">Portuguese</option>
+          <option value="ar">Arabic</option>
+        </select>
       </div>
       <div class="setting-row">
         <label>Voice</label>

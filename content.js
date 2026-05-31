@@ -153,6 +153,8 @@ let paragraphs = [];
 let cursor     = 0;
 let isSpeaking = false;
 let activeOpts = {};
+let speechRunId = 0;
+let activeElevenStream = null;
 
 function startFrom(index, opts) {
   stopSpeaking();
@@ -173,6 +175,11 @@ function speakCurrent() {
   const { el, text } = paragraphs[cursor];
   if (el) highlight(el);
   try { chrome.runtime.sendMessage({ action: 'progress', index: cursor, total: paragraphs.length }); } catch (_) {}
+
+  if (activeOpts.engine === 'elevenlabs') {
+    speakCurrentWithElevenLabs(text);
+    return;
+  }
 
   const allVoices   = speechSynthesis.getVoices();
   const chosenVoice = allVoices.find(v => v.name === activeOpts.voice) || null;
@@ -197,8 +204,74 @@ function speakCurrent() {
 
 function stopSpeaking() {
   isSpeaking = false;
+  speechRunId++;
   speechSynthesis.cancel();
+  activeElevenStream = null;
+  try { chrome.runtime.sendMessage({ action: 'elevenlabsStop' }); } catch (_) {}
   clearHighlight();
+}
+
+function speakCurrentWithElevenLabs(text) {
+  const chunks = chunkText(text, 4500);
+  let ci = 0;
+  const runId = speechRunId;
+  const paragraphIndex = cursor;
+
+  function playNextChunk() {
+    if (!isSpeaking || runId !== speechRunId || cursor !== paragraphIndex) return;
+    if (ci >= chunks.length) {
+      cursor++;
+      speakCurrent();
+      return;
+    }
+
+    const requestId = `${runId}-${paragraphIndex}-${ci}`;
+    startElevenLabsStream(requestId, playNextChunk);
+    chrome.runtime.sendMessage({
+      action: 'elevenlabsTts',
+      requestId,
+      apiKey: activeOpts.elevenlabsApiKey,
+      voiceId: activeOpts.elevenVoiceId,
+      text: chunks[ci++],
+      modelId: activeOpts.elevenModelId,
+      languageCode: activeOpts.elevenLanguage,
+      rate: activeOpts.rate,
+    }, (resp) => {
+      if (!isSpeaking || runId !== speechRunId || cursor !== paragraphIndex) return;
+      if (chrome.runtime.lastError || !resp || resp.status === 'error') {
+        const error = resp?.error || chrome.runtime.lastError?.message || 'ElevenLabs playback failed.';
+        isSpeaking = false;
+        activeElevenStream = null;
+        clearHighlight();
+        try { chrome.runtime.sendMessage({ action: 'readitError', error }); } catch (_) {}
+        return;
+      }
+      if (resp.status === 'aborted') activeElevenStream = null;
+    });
+  }
+
+  playNextChunk();
+}
+
+function startElevenLabsStream(requestId, onDone) {
+  activeElevenStream = {
+    requestId,
+    onDone,
+  };
+}
+
+function finishElevenLabsStream(requestId) {
+  if (!activeElevenStream || activeElevenStream.requestId !== requestId) return;
+  const onDone = activeElevenStream.onDone;
+  activeElevenStream = null;
+  onDone();
+}
+
+function reportElevenLabsPlaybackError(error) {
+  isSpeaking = false;
+  activeElevenStream = null;
+  clearHighlight();
+  try { chrome.runtime.sendMessage({ action: 'readitError', error }); } catch (_) {}
 }
 
 // Split on sentence-ending punctuation that is followed by whitespace or end-of-string.
@@ -225,6 +298,16 @@ function chunkText(text, maxLen) {
 
 // ── Message listener ──────────────────────────────────────────────────────────
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+
+  if (msg.action === 'elevenlabsAudioDone') {
+    finishElevenLabsStream(msg.requestId);
+    return false;
+  }
+
+  if (msg.action === 'elevenlabsAudioError') {
+    reportElevenLabsPlaybackError(msg.error || 'ElevenLabs playback failed.');
+    return false;
+  }
 
   if (msg.action === 'getState') {
     sendResponse({ speaking: isSpeaking, index: cursor, total: paragraphs.length });
@@ -261,9 +344,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
 
     if (!paragraphs.length) { sendResponse({ status: 'no_text' }); return true; }
+    if (msg.opts?.engine === 'elevenlabs' && !msg.opts.elevenlabsApiKey) {
+      sendResponse({ status: 'missing_api_key' });
+      return true;
+    }
+    if (msg.opts?.engine === 'elevenlabs' && !msg.opts.elevenVoiceId) {
+      sendResponse({ status: 'missing_voice' });
+      return true;
+    }
 
     const go = () => startFrom(0, msg.opts);
-    if (speechSynthesis.getVoices().length === 0) {
+    if (msg.opts?.engine !== 'elevenlabs' && speechSynthesis.getVoices().length === 0) {
       speechSynthesis.onvoiceschanged = () => { speechSynthesis.onvoiceschanged = null; go(); };
     } else {
       go();
