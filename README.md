@@ -49,7 +49,7 @@ your browser's built-in speech engine. No accounts, no cloud, no tracking.
 | Action | How |
 |--------|-----|
 | Read the page | Click the ReadIt icon → press **Read** |
-| Read a selection | Highlight text on the page → open ReadIt → press **Read** |
+| Read a selection | Highlight text on the page → open ReadIt → press **Read**, or press **Alt+Shift+R** |
 | Pause / stop | Press **Stop** |
 | Skip forward | Press **Next** (active while reading) |
 | Go back | Press **Prev** (active while reading) |

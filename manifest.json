@@ -4,6 +4,17 @@
   "version": "1.0.0",
   "description": "Reads the main content of any page aloud using your browser's speech engine.",
   "permissions": ["activeTab", "scripting", "storage"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "read-selection": {
+      "suggested_key": {
+        "default": "Alt+Shift+R"
+      },
+      "description": "Read the current selection"
+    }
+  },
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
